@@ -6,7 +6,6 @@
   var QN = 8;           /* عدد الأسئلة في الجولة */
   var FINAL_WAIT = 1400;/* استنى النتيجة النهائية من السمّاع بعد ما الوقت يخلص */
   var DECAY = 0.72;     /* كل ١٠٠ مللي من غير rms جديد، المقياس بينزل ٢٨٪ */
-  var SILENT = 0.012;   /* فرق أقل من كده بين السكوت وأعلى صوت = مفيش كلام */
 
   var V = {
     stream: null, ctx: null, an: null, buf: null, base: 0.006,
@@ -64,19 +63,30 @@
 
   function meterRef() { return Math.max(V.sess.hi || 0, V.round.peak || 0, 0.01); }
 
-  /* نقط الصوت ٠..٤ من غير أرقام ثابتة: مكان أعلى صوت في السؤال جوّه مدى الجلسة */
+  /* أرضية السكوت: أقل حاجة اتسمعت في الجلسة (أو في السؤال) */
+  function floorRef() {
+    var f = V.sess.lo;
+    if (V.round.floor !== null) f = (f === null ? V.round.floor : Math.min(f, V.round.floor));
+    if (f === null) f = 0.002;
+    return Math.max(f, 0.0015);
+  }
+
+  /* علو الصوت بالديسيبل فوق أرضية السكوت — مش مستوى خام */
+  function peakDb() {
+    if (!V.round.peak) return 0;
+    return 20 * Math.log10(Math.max(V.round.peak, 1e-6) / floorRef());
+  }
+
+  /* السلم: هادي = ١، كلام عادي في النص = ٢–٣، الصوت العالي الحقيقي = ٤.
+     المدى واسع (٣ / ٥ / ١٤ / ٢٦ ديسيبل فوق السكوت) عشان الكلام العادي ما يقفزش على ٤ */
   function bandForRound() {
-    var p = V.round.peak, f = V.round.floor;
-    if (p === null) return 0;
-    if (f !== null && p - f < SILENT) return 0;
-    if (!V.sess.n) {
-      var dyn = (p - (f || 0)) / Math.max(p, 1e-6);
-      return dyn > 0.85 ? 3 : dyn > 0.5 ? 2 : 1;
-    }
-    var lo = V.sess.lo === null ? 0 : V.sess.lo;
-    var span = Math.max((V.sess.hi || 0) - lo, 1e-6);
-    var t = (p - lo) / span;
-    return t >= 0.8 ? 4 : t >= 0.55 ? 3 : t >= 0.3 ? 2 : 1;
+    if (V.round.peak === null) return 0;
+    var db = peakDb();
+    if (db < 3) return 0;        /* تقريبًا نفس مستوى السكوت */
+    if (db <= 5) return 1;
+    if (db <= 14) return 2;
+    if (db <= 26) return 3;
+    return 4;
   }
 
   function foldSession() {
@@ -343,7 +353,7 @@
         V.lastRms = sampleRms();             /* الأنالايزر بيقيس باستمرار */
         observe(V.lastRms);
       }
-      V.meter = V.hasRms ? Math.min(1, V.lastRms / meterRef()) : 0;
+      V.meter = V.hasRms ? Math.min(1, V.lastRms / (meterRef() * 1.25)) : 0;
 
       var bar = document.getElementById('vbar');
       if (bar) bar.style.width = (V.meter * 100).toFixed(1) + '%';
