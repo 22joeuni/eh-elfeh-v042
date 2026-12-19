@@ -290,6 +290,8 @@ h1{font-family:Baloo;font-size:38px;line-height:1.42;margin:6px 0 0;padding-top:
 .homeh{margin:18px 0 8px;font-size:18px}
 .vmeter{height:22px;border:3px solid var(--ink);border-radius:8px;background:#FFFDF7;overflow:hidden;margin:10px 0 8px}
 .vmeter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--teal),var(--ochre),var(--red));transition:width .08s linear}
+.vmeter.off{border-color:rgba(20,32,31,.28);background:repeating-linear-gradient(45deg,rgba(20,32,31,.05) 0 6px,transparent 6px 12px)}
+.vmeter.off i{background:transparent}
 .vtime{height:12px;border:3px solid var(--ink);border-radius:8px;background:#FFFDF7;overflow:hidden;margin:0 0 10px}
 .vtime i{display:block;height:100%;width:100%;background:var(--teal);transition:width .1s linear}
 .vpts{font-family:Baloo;font-size:26px;font-weight:700;text-align:center;color:var(--ink)}
