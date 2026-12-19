@@ -80,7 +80,7 @@
   }
 
   /* ملف الـAPK والنسخة — لما تطلع نسخة جديدة غيّر السطرين دول وابعت الملف الجديد معاه */
-  var APK = { file: 'apk/eh-elfeh-1.0.0.apk', version: '1.0.0' };
+  var APK = { file: 'apk/eh-elfeh-1.1.1.apk', version: '1.1.1' };
 
   function apk() {
     var old = document.querySelector('.isheet-wrap');
