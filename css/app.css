@@ -297,3 +297,7 @@ h1{font-family:Baloo;font-size:38px;line-height:1.42;margin:6px 0 0;padding-top:
 .vres{margin:6px 0 10px}
 .vres.good{color:var(--teal)}
 .vres.bad{color:var(--red)}
+
+/* ---------- داشبورد الشلل ---------- */
+.wchips{margin:6px 0 10px;flex-wrap:wrap}
+.wtitle{margin:14px 0 6px;font-size:16px}

@@ -253,6 +253,7 @@
     }
     if (act === 'acc-switch') { A.group = null; save(); renderGroups(); return true; }
     if (act === 'acc-leave') { leaveGroup(); return true; }
+    if (act === 'w-mode') { weekly(el.dataset.mode); return true; }
     if (act === 'acc-out') {
       A.player = null; A.group = null; save();
       if (typeof renderHome === 'function') renderHome();
@@ -261,35 +262,79 @@
     return false;
   }
 
-  /* داشبورد الشلل — آخر ٧ أيام */
-  function weekly() {
+  /* داشبورد الشلل — أعلى شلة في كل مود، آخر ٧ أيام */
+  var WMODES = [
+    { key: 'voice', name: 'علي صوتك', title: 'أكتر شلة عاملة دوشة', ico: '🎤' },
+    { key: 'judge', name: 'الحكم نو فير', title: 'أكتر شلة نرجسية', ico: '👑' },
+    { key: 'pass', name: 'عالمكشوف', title: 'أكتر شلة مش بتخبي حاجة', ico: '👀' },
+    { key: 'nowords', name: 'صوتك ميطلعش', title: 'أكتر شلة بتفهم بالإشارة', ico: '🤫' },
+    { key: 'single', name: 'سينجل بائس', title: 'أكتر شلة بتلعب لوحدها', ico: '📱' }
+  ];
+  var W = { mode: 'all', rows: [], groups: [], loaded: false };
+
+  function weekly(mode) {
+    if (mode) W.mode = mode;
     var box = document.getElementById('weekly-board');
     if (!box) return;
-    var since = new Date(Date.now() - 7 * 864e5).toISOString();
-    var gs = [];
-    get('groups?select=id,name,code').then(function (g) {
-      gs = g || [];
-      return get('game_results?select=group_id,points&played_at=gte.' + encodeURIComponent(since));
-    }).then(function (rows) {
-      rows = rows || [];
-      var agg = {}, cnt = {};
-      rows.forEach(function (r) {
-        if (!r.group_id) return;
-        agg[r.group_id] = (agg[r.group_id] || 0) + (r.points || 0);
-        cnt[r.group_id] = (cnt[r.group_id] || 0) + 1;
+    if (!W.loaded) {
+      var since = new Date(Date.now() - 7 * 864e5).toISOString();
+      get('groups?select=id,name,code').then(function (g) {
+        W.groups = g || [];
+        return get('game_results?select=group_id,mode,points&played_at=gte.' + encodeURIComponent(since));
+      }).then(function (rows) {
+        W.rows = rows || [];
+        W.loaded = true;
+        drawWeekly();
+      }).catch(function () {
+        var b = document.getElementById('weekly-board');
+        if (b) b.innerHTML = '<p class="lede">الداشبورد محتاج نت.</p>';
       });
-      var list = gs.map(function (g) { return { g: g, pts: agg[g.id] || 0, n: cnt[g.id] || 0 }; })
-        .sort(function (a, b) { return b.pts - a.pts || b.n - a.n; });
-      var b2 = document.getElementById('weekly-board');
-      if (!b2) return;
-      if (!list.length) { b2.innerHTML = '<p class="lede">لسه مفيش شلل.</p>'; return; }
-      b2.innerHTML = list.slice(0, 10).map(function (x, i) {
-        return '<div class="row' + (i === 0 && x.pts > 0 ? ' win' : '') + '"><span>' + num(i + 1) + '. ' + esc(x.g.name) + '</span><b>' + num(x.pts) + '</b></div>';
-      }).join('') + '<p class="lede" style="margin-top:6px;font-size:12px">نقط الشلل في آخر ٧ أيام، وبتتحدث كل أسبوع.</p>';
-    }).catch(function () {
-      var b3 = document.getElementById('weekly-board');
-      if (b3) b3.innerHTML = '<p class="lede">الداشبورد محتاج نت.</p>';
+      return;
+    }
+    drawWeekly();
+  }
+
+  function aggFor(mode) {
+    var names = {}, agg = {};
+    W.groups.forEach(function (g) { names[g.id] = g.name; });
+    W.rows.forEach(function (r) {
+      if (!r.group_id || !names[r.group_id]) return;
+      if (mode !== 'all' && r.mode !== mode) return;
+      agg[r.group_id] = (agg[r.group_id] || 0) + (r.points || 0);
     });
+    return Object.keys(agg).map(function (id) { return { name: names[id], pts: agg[id] }; })
+      .sort(function (a, b) { return b.pts - a.pts || a.name.localeCompare(b.name, 'ar'); });
+  }
+
+  function rowsHtml(list, limit) {
+    if (!list.length) return '<p class="lede">لسه مفيش جولات في المود ده.</p>';
+    return list.slice(0, limit || 99).map(function (x, i) {
+      return '<div class="row' + (i === 0 && x.pts > 0 ? ' win' : '') + '"><span>' + num(i + 1) + '. ' + esc(x.name) + '</span><b>' + num(x.pts) + '</b></div>';
+    }).join('');
+  }
+
+  function drawWeekly() {
+    var box = document.getElementById('weekly-board');
+    if (!box) return;
+    var chips = '<div class="chips wchips">' +
+      '<button class="chip' + (W.mode === 'all' ? ' on' : '') + '" data-act="w-mode" data-mode="all">الكل</button>' +
+      WMODES.map(function (m) {
+        return '<button class="chip' + (W.mode === m.key ? ' on' : '') + '" data-act="w-mode" data-mode="' + m.key + '">' + m.ico + ' ' + esc(m.name) + '</button>';
+      }).join('') + '</div>';
+    var body;
+    if (W.mode === 'all') {
+      body = WMODES.map(function (m) {
+        var list = aggFor(m.key);
+        return '<h3 class="wtitle">' + m.ico + ' ' + esc(m.title) + '</h3>' +
+          '<div class="board">' + rowsHtml(list, 3) + '</div>';
+      }).join('');
+    } else {
+      var mm = WMODES.filter(function (x) { return x.key === W.mode; })[0];
+      body = '<h3 class="wtitle">' + mm.ico + ' ' + esc(mm.title) + '</h3>' +
+        '<div class="board">' + rowsHtml(aggFor(W.mode)) + '</div>';
+    }
+    box.innerHTML = chips + body +
+      '<p class="lede" style="margin-top:6px;font-size:12px">نقط الشلل في آخر ٧ أيام، كل مود لوحده، وبتتحدث كل أسبوع.</p>';
   }
 
   load();
