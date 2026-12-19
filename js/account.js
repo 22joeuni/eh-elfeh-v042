@@ -324,6 +324,63 @@
     }).catch(function () {});
   }
 
+  function leaveGroup() {
+    if (!A.player || !A.group) return;
+    var g = A.group;
+    var box = document.createElement('div');
+    box.className = 'sheet';
+    box.innerHTML = '<div class="inner">' +
+      '<h1 style="margin-top:0">تطلع من ' + esc(g.name) + '؟</h1>' +
+      '<p class="lede">هتتشال من الشلة والترتيب، ولو عايز ترجع تاني هتحتاج الكود من حد فيها.</p>' +
+      '<div id="lv-err" class="lede" style="color:var(--red);min-height:18px"></div>' +
+      '<div class="btnrow"><button class="btn ghost" id="lv-no">لا</button>' +
+      '<button class="btn primary" id="lv-yes">اطلع</button></div></div>';
+    document.body.appendChild(box);
+    box.addEventListener('click', function (e) { if (e.target === box) box.remove(); });
+    var no = box.querySelector('#lv-no');
+    no.onclick = function () { box.remove(); };
+    box.querySelector('#lv-yes').onclick = function () {
+      var btn = this; btn.disabled = true; btn.textContent = '...';
+      rpc('group_leave', { p_player: A.player.id, p_group: g.id }).then(function (d) {
+        if (!d.ok) { box.querySelector('#lv-err').textContent = 'مش عارف أطلعك، جرب تاني'; btn.disabled = false; btn.textContent = 'اطلع'; return; }
+        box.remove();
+        A.group = null; save();
+        renderGroups();
+        toast2(d.removed_group ? 'طلع، والشلة اتقفلت لأنها فضيت' : 'طلعت من الشلة');
+      }).catch(function (e) { box.querySelector('#lv-err').textContent = e.message; btn.disabled = false; btn.textContent = 'اطلع'; });
+    };
+  }
+
+  function onAction(act, el) {
+    if (act === 'home') PENDING_JOIN = null;
+    if (act === 'account') { open(); return true; }
+    if (act === 'acc-save') { savePlayer(); return true; }
+    if (act === 'acc-new') { renderNewGroup(); return true; }
+    if (act === 'acc-join') { renderJoin(); return true; }
+    if (act === 'acc-make') { makeGroup(); return true; }
+    if (act === 'acc-dojoin') { doJoin(); return true; }
+    if (act === 'acc-pick') {
+      A.group = { id: el.dataset.id, name: el.dataset.name, code: el.dataset.code };
+      save(); renderGroupHome(); return true;
+    }
+    if (act === 'acc-edit') { renderEdit(); return true; }
+    if (act === 'acc-del') { confirmDelete(); return true; }
+    if (act === 'acc-saveedit') { doEdit(); return true; }
+    if (act === 'acc-backgrp') { open(); return true; }
+    if (act === 'acc-copy') { doCopyLink(); return true; }
+    if (act === 'acc-wa') { doWaLink(); return true; }
+    if (act === 'acc-canceljoin') { PENDING_JOIN = null; if (A.group) renderGroupHome(); else renderGroups(); return true; }
+    if (act === 'acc-switch') { A.group = null; save(); renderGroups(); return true; }
+    if (act === 'acc-leave') { leaveGroup(); return true; }
+    if (act === 'w-mode') { weekly(el.dataset.mode); return true; }
+    if (act === 'acc-out') {
+      A.player = null; A.group = null; save();
+      if (typeof renderHome === 'function') renderHome();
+      return true;
+    }
+    return false;
+  }
+
   /* ---------- تعديل بياناتي ---------- */
   function renderEdit() {
     var p = A.player || {};
@@ -460,60 +517,79 @@
     };
   }
 
-  function leaveGroup() {
-    if (!A.player || !A.group) return;
-    var g = A.group;
-    var box = document.createElement('div');
-    box.className = 'sheet';
-    box.innerHTML = '<div class="inner">' +
-      '<h1 style="margin-top:0">تطلع من ' + esc(g.name) + '؟</h1>' +
-      '<p class="lede">هتتشال من الشلة والترتيب، ولو عايز ترجع تاني هتحتاج الكود من حد فيها.</p>' +
-      '<div id="lv-err" class="lede" style="color:var(--red);min-height:18px"></div>' +
-      '<div class="btnrow"><button class="btn ghost" id="lv-no">لا</button>' +
-      '<button class="btn primary" id="lv-yes">اطلع</button></div></div>';
-    document.body.appendChild(box);
-    box.addEventListener('click', function (e) { if (e.target === box) box.remove(); });
-    var no = box.querySelector('#lv-no');
-    no.onclick = function () { box.remove(); };
-    box.querySelector('#lv-yes').onclick = function () {
-      var btn = this; btn.disabled = true; btn.textContent = '...';
-      rpc('group_leave', { p_player: A.player.id, p_group: g.id }).then(function (d) {
-        if (!d.ok) { box.querySelector('#lv-err').textContent = 'مش عارف أطلعك، جرب تاني'; btn.disabled = false; btn.textContent = 'اطلع'; return; }
-        box.remove();
-        A.group = null; save();
-        renderGroups();
-        toast2(d.removed_group ? 'طلع، والشلة اتقفلت لأنها فضيت' : 'طلعت من الشلة');
-      }).catch(function (e) { box.querySelector('#lv-err').textContent = e.message; btn.disabled = false; btn.textContent = 'اطلع'; });
-    };
+  /* داشبورد الشلل — أعلى شلة في كل مود، آخر ٧ أيام */
+  var WMODES = [
+    { key: 'voice', name: 'علي صوتك', title: 'أكتر شلة عاملة دوشة', ico: '🎤' },
+    { key: 'judge', name: 'الحكم نو فير', title: 'أكتر شلة نرجسية', ico: '👑' },
+    { key: 'pass', name: 'عالمكشوف', title: 'أكتر شلة مش بتخبي حاجة', ico: '👀' },
+    { key: 'nowords', name: 'صوتك ميطلعش', title: 'أكتر شلة بتفهم بالإشارة', ico: '🤫' },
+    { key: 'single', name: 'سينجل بائس', title: 'أكتر شلة بتلعب لوحدها', ico: '📱' }
+  ];
+  var W = { mode: 'all', rows: [], groups: [], loaded: false };
+
+  function weekly(mode) {
+    if (mode) W.mode = mode;
+    var box = document.getElementById('weekly-board');
+    if (!box) return;
+    if (!W.loaded) {
+      var since = new Date(Date.now() - 7 * 864e5).toISOString();
+      get('groups?select=id,name,code').then(function (g) {
+        W.groups = g || [];
+        return get('game_results?select=group_id,mode,points&played_at=gte.' + encodeURIComponent(since));
+      }).then(function (rows) {
+        W.rows = rows || [];
+        W.loaded = true;
+        drawWeekly();
+      }).catch(function () {
+        var b = document.getElementById('weekly-board');
+        if (b) b.innerHTML = '<p class="lede">الداشبورد محتاج نت.</p>';
+      });
+      return;
+    }
+    drawWeekly();
   }
 
-  function onAction(act, el) {
-    if (act === 'home') PENDING_JOIN = null;
-    if (act === 'account') { open(); return true; }
-    if (act === 'acc-save') { savePlayer(); return true; }
-    if (act === 'acc-new') { renderNewGroup(); return true; }
-    if (act === 'acc-join') { renderJoin(); return true; }
-    if (act === 'acc-make') { makeGroup(); return true; }
-    if (act === 'acc-dojoin') { doJoin(); return true; }
-    if (act === 'acc-pick') {
-      A.group = { id: el.dataset.id, name: el.dataset.name, code: el.dataset.code };
-      save(); renderGroupHome(); return true;
+  function aggFor(mode) {
+    var names = {}, agg = {};
+    W.groups.forEach(function (g) { names[g.id] = g.name; });
+    W.rows.forEach(function (r) {
+      if (!r.group_id || !names[r.group_id]) return;
+      if (mode !== 'all' && r.mode !== mode) return;
+      agg[r.group_id] = (agg[r.group_id] || 0) + (r.points || 0);
+    });
+    return Object.keys(agg).map(function (id) { return { name: names[id], pts: agg[id] }; })
+      .sort(function (a, b) { return b.pts - a.pts || a.name.localeCompare(b.name, 'ar'); });
+  }
+
+  function rowsHtml(list, limit) {
+    if (!list.length) return '<p class="lede">لسه مفيش جولات في المود ده.</p>';
+    return list.slice(0, limit || 99).map(function (x, i) {
+      return '<div class="row' + (i === 0 && x.pts > 0 ? ' win' : '') + '"><span>' + num(i + 1) + '. ' + esc(x.name) + '</span><b>' + num(x.pts) + '</b></div>';
+    }).join('');
+  }
+
+  function drawWeekly() {
+    var box = document.getElementById('weekly-board');
+    if (!box) return;
+    var chips = '<div class="chips wchips">' +
+      '<button class="chip' + (W.mode === 'all' ? ' on' : '') + '" data-act="w-mode" data-mode="all">الكل</button>' +
+      WMODES.map(function (m) {
+        return '<button class="chip' + (W.mode === m.key ? ' on' : '') + '" data-act="w-mode" data-mode="' + m.key + '">' + m.ico + ' ' + esc(m.name) + '</button>';
+      }).join('') + '</div>';
+    var body;
+    if (W.mode === 'all') {
+      body = WMODES.map(function (m) {
+        var list = aggFor(m.key);
+        return '<h3 class="wtitle">' + m.ico + ' ' + esc(m.title) + '</h3>' +
+          '<div class="board">' + rowsHtml(list, 3) + '</div>';
+      }).join('');
+    } else {
+      var mm = WMODES.filter(function (x) { return x.key === W.mode; })[0];
+      body = '<h3 class="wtitle">' + mm.ico + ' ' + esc(mm.title) + '</h3>' +
+        '<div class="board">' + rowsHtml(aggFor(W.mode)) + '</div>';
     }
-    if (act === 'acc-edit') { renderEdit(); return true; }
-    if (act === 'acc-del') { confirmDelete(); return true; }
-    if (act === 'acc-saveedit') { doEdit(); return true; }
-    if (act === 'acc-backgrp') { open(); return true; }
-    if (act === 'acc-copy') { doCopyLink(); return true; }
-    if (act === 'acc-wa') { doWaLink(); return true; }
-    if (act === 'acc-canceljoin') { PENDING_JOIN = null; if (A.group) renderGroupHome(); else renderGroups(); return true; }
-    if (act === 'acc-switch') { A.group = null; save(); renderGroups(); return true; }
-    if (act === 'acc-leave') { leaveGroup(); return true; }
-    if (act === 'acc-out') {
-      A.player = null; A.group = null; save();
-      if (typeof renderHome === 'function') renderHome();
-      return true;
-    }
-    return false;
+    box.innerHTML = chips + body +
+      '<p class="lede" style="margin-top:6px;font-size:12px">نقط الشلل في آخر ٧ أيام، كل مود لوحده، وبتتحدث كل أسبوع.</p>';
   }
 
   readJoinParam();
@@ -523,6 +599,8 @@
     open: open,
     handle: onAction,
     singleEnd: function (score, target) { record('single', score, target, null); },
+    voiceEnd: function (points, total) { record('voice', points, total, null); },
+    weekly: weekly,
     groupEnd: function (mode, winner) { record(mode || 'group', null, null, winner); },
     player: function () { return A.player; },
     group: function () { return A.group; }
