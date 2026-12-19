@@ -265,7 +265,7 @@
       topbar(backBtn(), pill('سؤال ' + num(V.i + 1) + ' من ' + num(V.deck.length))) +
       qCard(it, { label: 'علي صوتك' }) +
       '<p class="lede" id="vmsg">' + esc(V.team ? 'كلكم مع بعض، صوتوا بأعلى حاجة عندكم' : listen) + '</p>' +
-      '<p class="lede" id="vheard" style="min-height:20px;font-size:14px;color:var(--dim)"></p>' +
+      (checksAnswers() ? '<div class="vheard" id="vheard"><span class="lbl">بتقول</span><span class="txt" id="vheard-txt"></span></div>' : '') +
       meterHtml +
       '<div class="vtime"><i id="vtime"></i></div>' +
       '<div class="vpts" id="vpts">' + (V.hasRms ? '٠ من ٤' : 'الإجابة بس') + '</div>'
@@ -296,10 +296,10 @@
           if (r.isFinal) fin += (r[0] && r[0].transcript ? r[0].transcript : '') + ' ';
           else mid += (r[0] && r[0].transcript ? r[0].transcript : '') + ' ';
         }
-        if (mid.trim()) { V.interim = mid.trim(); showHeard(V.interim, null); }
+        if (mid.trim()) { V.interim = mid.trim(); showHeard(V.interim); }
         if (fin.trim()) {
           V.finalText = ((V.finalText || '') + ' ' + fin.trim()).trim();
-          showHeard(V.finalText, null);
+          showHeard(V.finalText);
           if (!V.done) finishRound();
         }
       };
@@ -315,10 +315,16 @@
     } catch (e) { /* السمّاع مش راضي يشتغل — بنكمل بالصوت لو موجود */ }
   }
 
-  function showHeard(txt, ok) {
-    var el = document.getElementById('vheard');
-    if (!el || !txt) return;
-    el.textContent = 'سمعنا: «' + txt + '»' + (ok === true ? ' ✓' : ok === false ? ' ✗' : '');
+  /* الكلام الحي: بنكتب بس لما ييجي نص فعلاً — الفريمات اللي بتبعت rms من غير كلام مابتلمسش السطر */
+  function showHeard(txt) {
+    var box = document.getElementById('vheard');
+    var el = document.getElementById('vheard-txt');
+    if (!box || !el) return;
+    var t = String(txt == null ? '' : txt).trim();
+    if (!t) return;
+    if (el.textContent === t) return;
+    el.textContent = t;
+    box.classList.add('on');
   }
 
   /* ---------- الجولة ---------- */
@@ -472,10 +478,10 @@
     }
     if (r.text) {
       if (r.final) V.finalText = String(r.text).trim();
-      else { V.interim = String(r.text).trim(); showHeard(V.interim, null); }
+      else { V.interim = String(r.text).trim(); showHeard(V.interim); }
     }
     if (r.final) {
-      showHeard(V.finalText || '', null);
+      if (V.finalText) showHeard(V.finalText);
       if (V.on && !V.done) finishRound();
     }
   };
