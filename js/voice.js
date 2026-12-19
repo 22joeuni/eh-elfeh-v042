@@ -5,7 +5,7 @@
   var CAL = 1600;       /* مدة قياس السكوت */
   var QN = 8;           /* عدد الأسئلة في الجولة */
   var FINAL_WAIT = 1400;/* استنى النتيجة النهائية من السمّاع بعد ما الوقت يخلص */
-  var DECAY = 0.72;     /* كل ١٠٠ مللي من غير صوت جديد، المقياس بينزل ٢٨٪ */
+  var DECAY = 0.72;     /* كل ١٠٠ مللي من غير rms جديد، المقياس بينزل ٢٨٪ */
   var SILENT = 0.012;   /* فرق أقل من كده بين السكوت وأعلى صوت = مفيش كلام */
 
   var V = {
@@ -15,8 +15,10 @@
     rec: null,
     text: '', interim: '', finalText: null, done: false, wait: 0, it: null,
     /* الصوت */
-    round: { floor: null, peak: null },   /* اللي اتشاف في السؤال الحالي */
-    sess: { lo: null, hi: null, n: 0 },   /* مرجع الجلسة كلها */
+    hasRms: false,        /* عندنا مقياس صوت فعلاً؟ */
+    micErr: '',
+    round: { floor: null, peak: null },
+    sess: { lo: null, hi: null, n: 0 },
     lastRms: 0, meter: 0, per: 4, testRms: null
   };
 
@@ -27,7 +29,6 @@
     return 'volume';
   }
   function checksAnswers() { return V.mode !== 'volume'; }
-  function hasLoudness() { return V.mode !== 'browser'; }  /* المتصفح مابيبعتش rms */
 
   function stopSpeech() {
     if (V.rec) { try { V.rec.stop(); } catch (e) {} try { V.rec.abort(); } catch (e) {} V.rec = null; }
@@ -61,18 +62,14 @@
     if (V.round.peak === null || r > V.round.peak) V.round.peak = r;
   }
 
-  /* مرجع المقياس: أعلى حاجة سمعناها في الجلسة (أو السؤال الحالي لو لسه) */
-  function meterRef() {
-    return Math.max(V.sess.hi || 0, V.round.peak || 0, 0.01);
-  }
+  function meterRef() { return Math.max(V.sess.hi || 0, V.round.peak || 0, 0.01); }
 
-  /* نقط الصوت ٠..٤ من غير أي أرقام ثابتة: مكان أعلى صوت في السؤال جوّه مدى الجلسة */
+  /* نقط الصوت ٠..٤ من غير أرقام ثابتة: مكان أعلى صوت في السؤال جوّه مدى الجلسة */
   function bandForRound() {
     var p = V.round.peak, f = V.round.floor;
     if (p === null) return 0;
-    if (f !== null && p - f < SILENT) return 0;            /* مفيش صوت أصلاً */
+    if (f !== null && p - f < SILENT) return 0;
     if (!V.sess.n) {
-      /* أول سؤال: مفيش مرجع لسه — بنقيس الفرق بين الصوت والسكوت في نفس السؤال */
       var dyn = (p - (f || 0)) / Math.max(p, 1e-6);
       return dyn > 0.85 ? 3 : dyn > 0.5 ? 2 : 1;
     }
@@ -82,7 +79,6 @@
     return t >= 0.8 ? 4 : t >= 0.55 ? 3 : t >= 0.3 ? 2 : 1;
   }
 
-  /* بعد ما السؤال يخلص بنضم اللي شفناه لمرجع الجلسة */
   function foldSession() {
     if (V.round.floor !== null) V.sess.lo = V.sess.lo === null ? V.round.floor : Math.min(V.sess.lo, V.round.floor);
     if (V.round.peak !== null) V.sess.hi = V.sess.hi === null ? V.round.peak : Math.max(V.sess.hi, V.round.peak);
@@ -90,6 +86,14 @@
   }
 
   /* ---------- رسايل المايك ---------- */
+  function micErrText(err) {
+    var name = (err && (err.name || err.code)) || '';
+    if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') return 'المايك مرفوض';
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'مفيش مايك';
+    if (name === 'NotReadableError' || name === 'TrackStartError') return 'المايك مشغول';
+    return 'المتصفح مش عارف يفتح المايك';
+  }
+
   function micFail(err) {
     stop();
     var name = (err && (err.name || err.code)) || '';
@@ -138,7 +142,7 @@
     V.mode = speechMode();
     var note;
     if (V.mode === 'browser') {
-      note = 'المتصفح بيعرف يسمع الكلام بس مش بيقيس علو الصوت. هنا بنحسب الإجابة الصح بس، ومقياس الصوت شغال في التطبيق.';
+      note = 'الإجابة بتتسمع من كلامك، وعلو الصوت بيتقاس من المايك. لازم الإجابة تبقى صح، وبين الصح أعلى صوت = نقط أكتر (من ١ لـ ٤).';
     } else if (V.mode === 'volume') {
       note = 'المتصفح ده مش بيعرف يسمع الكلام، فهنحسب الصوت بس ومش هنتأكد من الإجابة. نزّل تطبيق أندرويد عشان الإجابة تتحقق.';
     } else {
@@ -157,18 +161,24 @@
     );
   }
 
+  function startDeck() {
+    V.per = V.hasRms ? 4 : 2;
+    V.deck = deckFor(S.cat, QN);
+    V.i = 0; V.pts = 0;
+    if (!V.deck.length) { stop(); toast('مفيش أسئلة في القسم ده'); return renderHome(); }
+    renderQ();
+  }
+
   function begin(team) {
     V.team = !!team;
     V.mode = speechMode();
-    V.per = hasLoudness() ? 4 : 2;
+    V.micErr = '';
     V.sess = { lo: null, hi: null, n: 0 };
 
     /* التطبيق بيملك المايك بنفسه — مش بنفتح getUserMedia خالص */
     if (V.mode === 'native') {
-      V.deck = deckFor(S.cat, QN);
-      V.i = 0; V.pts = 0;
-      if (!V.deck.length) { stop(); toast('مفيش أسئلة في القسم ده'); return renderHome(); }
-      return renderQ();
+      V.hasRms = true;
+      return startDeck();
     }
 
     screen(
@@ -176,13 +186,22 @@
       '<h1>بنفتح المايك…</h1>' +
       '<p class="lede">المتصفح هيسألك إذن المايك. وافق، وبعدها هنقيس السكوت ثانيتين وبعدين نبدأ.</p>'
     );
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return micFail({ name: 'NotSupportedError' });
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      V.hasRms = false;
+      V.micErr = 'المتصفح مش بيدعم تسجيل الصوت';
+      if (V.mode === 'browser') return startDeck();
+      return micFail({ name: 'NotSupportedError' });
+    }
     navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
     }).then(function (st) {
       V.stream = st;
       var AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return micFail({ name: 'NotSupportedError' });
+      if (!AC) {
+        V.hasRms = false; V.micErr = 'مفيش AudioContext';
+        if (V.mode === 'browser') return startDeck();
+        return micFail({ name: 'NotSupportedError' });
+      }
       V.ctx = new AC();
       if (V.ctx.state === 'suspended') { try { V.ctx.resume(); } catch (e) {} }
       var src = V.ctx.createMediaStreamSource(st);
@@ -191,11 +210,18 @@
       V.an.smoothingTimeConstant = 0.2;
       V.buf = new Float32Array(V.an.fftSize);
       src.connect(V.an);
+      V.hasRms = true;
       calibrate();
-    }).catch(function (e) { micFail(e); });
+    }).catch(function (e) {
+      V.hasRms = false;
+      V.micErr = micErrText(e);
+      /* في المتصفح بنقدر نكمل بالكلام بس، وفي وضع الصوت مفيش حاجة نكمل بيها */
+      if (V.mode === 'browser') return startDeck();
+      micFail(e);
+    });
   }
 
-  /* قياس سكوت البداية — بس في المتصفح اللي فيه تحليل صوت */
+  /* قياس سكوت البداية */
   function calibrate() {
     screen(
       topbar(backBtn(), pill('علي صوتك')) +
@@ -215,10 +241,7 @@
       if (performance.now() - t0 < CAL) { V.raf = requestAnimationFrame(loop); return; }
       var avg = n ? sum / n : 0.005;
       V.base = Math.max(avg * 1.6, 0.004, Math.min(mx * 1.2, avg * 4));
-      V.deck = deckFor(S.cat, QN);
-      V.i = 0; V.pts = 0;
-      if (!V.deck.length) { stop(); toast('مفيش أسئلة في القسم ده'); return renderHome(); }
-      renderQ();
+      startDeck();
     })();
   }
 
@@ -228,10 +251,10 @@
     V.interim = ''; V.finalText = null; V.done = false; V.it = it;
     V.round = { floor: null, peak: null };
     V.lastRms = 0; V.meter = 0;
-    var meterHtml = hasLoudness()
+    var meterHtml = V.hasRms
       ? '<div class="vmeter"><i id="vbar"></i></div>'
       : '<div class="vmeter off" aria-disabled="true"><i id="vbar" style="width:0%"></i></div>' +
-        '<p class="lede" style="font-size:12.5px;margin-top:-4px">مقياس الصوت شغال في التطبيق بس — هنا بنحسب الإجابة الصح.</p>';
+        '<p class="lede" style="font-size:12.5px;margin-top:-4px">مقياس الصوت مش شغال (' + esc(V.micErr || 'المايك مقفول') + ') — بنحسب الإجابة بس.</p>';
     var listen = checksAnswers() ? 'بنسمعك…' : 'اتكلم بصوت عالي';
     screen(
       topbar(backBtn(), pill('سؤال ' + num(V.i + 1) + ' من ' + num(V.deck.length))) +
@@ -240,20 +263,20 @@
       '<p class="lede" id="vheard" style="min-height:20px;font-size:14px;color:var(--dim)"></p>' +
       meterHtml +
       '<div class="vtime"><i id="vtime"></i></div>' +
-      '<div class="vpts" id="vpts">' + (hasLoudness() ? '٠ نقط' : 'الإجابة بس') + '</div>'
+      '<div class="vpts" id="vpts">' + (V.hasRms ? '٠ من ٤' : 'الإجابة بس') + '</div>'
     );
     round(it);
   }
 
-  /* ---------- السمّاع ---------- */
+  /* ---------- السمّاع (بيشتغل جنب المقياس في نفس الوقت) ---------- */
   function startSpeech() {
     if (V.mode === 'native') {
-      try { window.EhSpeech.start(); } catch (e) { V.mode = 'volume'; }
+      try { window.EhSpeech.start(); } catch (e) {}
       return;
     }
     if (V.mode !== 'browser') return;
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { V.mode = 'volume'; return; }
+    if (!SR) return;
     try {
       var rec = new SR();
       rec.lang = 'ar-EG';
@@ -284,9 +307,7 @@
       };
       rec.start();
       V.rec = rec;
-    } catch (e) {
-      V.mode = 'volume';
-    }
+    } catch (e) { /* السمّاع مش راضي يشتغل — بنكمل بالصوت لو موجود */ }
   }
 
   function showHeard(txt, ok) {
@@ -305,19 +326,18 @@
       if (!V.on || V.done) return;
 
       if (V.mode === 'native') {
-        /* الـrms بييجي مع نتايج السمّاع — بين النتايج المقياس بينزل لوحده */
-        V.lastRms *= DECAY;
+        V.lastRms *= DECAY;                  /* بين نتايج السمّاع المقياس بينزل لوحده */
         if (V.lastRms < 0.002) V.lastRms = 0;
-      } else if (hasLoudness()) {
-        V.lastRms = sampleRms();
+      } else if (V.hasRms) {
+        V.lastRms = sampleRms();             /* الأنالايزر بيقيس باستمرار */
         observe(V.lastRms);
       }
-      V.meter = Math.min(1, V.lastRms / meterRef());
+      V.meter = V.hasRms ? Math.min(1, V.lastRms / meterRef()) : 0;
 
       var bar = document.getElementById('vbar');
-      if (bar) bar.style.width = (hasLoudness() ? (V.meter * 100) : 0).toFixed(1) + '%';
+      if (bar) bar.style.width = (V.meter * 100).toFixed(1) + '%';
 
-      if (hasLoudness()) {
+      if (V.hasRms) {
         var p = bandForRound();
         if (p !== lastPts) {
           lastPts = p;
@@ -337,7 +357,7 @@
     if (V.done) return;
     V.done = true;
     if (V.timer) { clearInterval(V.timer); V.timer = null; }
-    V.lastRms = 0; V.meter = 0;              /* المقياس ينزل على الصفر على طول */
+    V.lastRms = 0; V.meter = 0;
     var bar = document.getElementById('vbar');
     if (bar) bar.style.width = '0%';
     if (!checksAnswers()) return scoreCard();
@@ -356,17 +376,17 @@
   function scoreCard() {
     var it = V.it;
     if (!it) return;
-    var band = hasLoudness() ? bandForRound() : 0;
+    var band = V.hasRms ? bandForRound() : 0;
     var heard = (V.finalText || V.interim || '').trim();
     var ok, p, why;
     if (!checksAnswers()) {
-      ok = band > 0; p = band; why = 'volume';        /* مفيش سمّاع: الصوت بس */
+      ok = band > 0; p = band; why = 'volume';
     } else if (!heard) {
       ok = false; p = 0; why = 'silent';
     } else if (!ARMATCH.matches(heard, it.answer)) {
       ok = false; p = 0; why = 'wrong';
     } else {
-      ok = true; p = hasLoudness() ? Math.max(1, band) : 2; why = 'ok';
+      ok = true; p = V.hasRms ? Math.max(1, band) : 2; why = 'ok';
     }
     foldSession();
     V.pts += p;
@@ -381,19 +401,18 @@
         : 'الصوت: ' + num(r.p) + ' من ٤ — ' + num(r.p) + (r.p === 1 ? ' نقطة' : ' نقط');
     } else if (r.ok) {
       head = 'صح — ' + num(r.p) + (r.p === 1 ? ' نقطة' : ' نقط');
-      if (!hasLoudness()) head = 'صح — نقطتين';
     } else if (r.why === 'silent') {
       head = 'مسمعناش إجابة — صفر';
     } else {
       head = 'الإجابة مش صح — صفر';
     }
-    var heardLine = '';
+    var heardLine;
     if (r.why === 'volume') {
       heardLine = '<p class="lede" style="font-size:13px">المتصفح ده مش بيعرف يسمع الكلام — النقط على الصوت بس.</p>';
     } else {
       heardLine = '<p class="lede" style="font-size:14px">' +
         (r.heard ? 'سمعنا: «' + esc(r.heard) + '» ' + (r.ok ? '✓' : '✗') : 'مسمعناش كلام واضح.') + '</p>' +
-        (r.ok && !hasLoudness() ? '<p class="lede" style="font-size:12.5px">مقياس الصوت شغال في التطبيق بس.</p>' : '');
+        (r.ok && !V.hasRms ? '<p class="lede" style="font-size:12.5px">مقياس الصوت مش شغال هنا، فالإجابة لوحدها اللي بتحسب.</p>' : '');
     }
     screen(
       topbar(backBtn(), pill('سؤال ' + num(V.i + 1))) +
@@ -443,7 +462,7 @@
   window.EhSpeechResult = function (r) {
     if (!r) return;
     if (typeof r.rms === 'number' && r.rms >= 0) {
-      V.lastRms = r.rms;          /* المقياس بيتحرك مع كل نتيجة، وبينزل لوحده بعدها */
+      V.lastRms = r.rms;
       observe(r.rms);
     }
     if (r.text) {
@@ -471,9 +490,10 @@
     mode: function () { return V.mode; },
     _test: {
       state: V,
-      setMode: function (m) { V.mode = m; V.per = (m === 'browser') ? 2 : 4; },
+      setMode: function (m) { V.mode = m; },
       setRms: function (fn) { V.testRms = fn; },
       setQSEC: function (n) { QSEC = n; },
+      setHasRms: function (b) { V.hasRms = !!b; V.per = b ? 4 : 2; },
       band: bandForRound,
       score: scoreCard
     }
