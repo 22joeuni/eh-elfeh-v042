@@ -18,7 +18,7 @@
     micErr: '',
     round: { floor: null, peak: null },
     sess: { lo: null, hi: null, n: 0 },
-    lastRms: 0, meter: 0, per: 4, testRms: null
+    lastRms: 0, lastRmsAt: 0, meter: 0, per: 4, testRms: null
   };
 
   /* ---------- السمّاع: التطبيق الأول، بعدين المتصفح، وبعدين الصوت بس ---------- */
@@ -363,8 +363,11 @@
       if (!V.on || V.done) return;
 
       if (V.mode === 'native') {
-        V.lastRms *= DECAY;                  /* بين نتايج السمّاع المقياس بينزل لوحده */
-        if (V.lastRms < 0.002) V.lastRms = 0;
+        /* التطبيق بيبعت مستوى كل ~١٠٠ مللي — بننزّل المقياس بس لما تسكت الفريمات فعلاً */
+        if (performance.now() - (V.lastRmsAt || 0) > 150) {
+          V.lastRms *= DECAY;
+          if (V.lastRms < 0.002) V.lastRms = 0;
+        }
       } else if (V.hasRms) {
         V.lastRms = sampleRms();             /* الأنالايزر بيقيس باستمرار */
         observe(V.lastRms);
@@ -502,6 +505,7 @@
     if (!r) return;
     if (typeof r.rms === 'number' && r.rms >= 0) {
       V.lastRms = r.rms;
+      V.lastRmsAt = performance.now();
       observe(r.rms);
     }
     if (r.text) {
