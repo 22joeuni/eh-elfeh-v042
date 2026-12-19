@@ -1,15 +1,37 @@
-/* علي صوتك — إجابات بالصوت، وأعلى صوت = نقط أكتر */
+/* علي صوتك — إجابة بالصوت: لازم تبقى صح الأول، وبعدين أعلى صوت = نقط أكتر */
 (function () {
   'use strict';
-  var QSEC = 7;        /* ثواني السؤال */
-  var CAL = 1600;      /* مدة قياس السكوت */
-  var QN = 8;          /* عدد الأسئلة في الجولة */
-  var V = { stream: null, ctx: null, an: null, buf: null, base: 0.006, deck: [], i: 0, pts: 0, team: false, peak: 0, timer: null, raf: 0, on: false };
+  var QSEC = 7;         /* ثواني السؤال */
+  var CAL = 1600;       /* مدة قياس السكوت */
+  var QN = 8;           /* عدد الأسئلة في الجولة */
+  var FINAL_WAIT = 1400;/* استنى النتيجة النهائية من السمّاع بعد ما الوقت يخلص */
+  var V = {
+    stream: null, ctx: null, an: null, buf: null, base: 0.006,
+    deck: [], i: 0, pts: 0, team: false, peak: 0, timer: null, raf: 0, on: false,
+    mode: 'volume',       /* native | browser | volume */
+    rec: null,            /* SpeechRecognition بتاع المتصفح */
+    text: '', interim: '', finalText: null, done: false, wait: 0, it: null, err: ''
+  };
+
+  /* ---------- السمّاع: التطبيق الأول، بعدين المتصفح، وبعدين الصوت بس ---------- */
+  function speechMode() {
+    if (window.EhSpeech && typeof window.EhSpeech.start === 'function') return 'native';
+    if (window.SpeechRecognition || window.webkitSpeechRecognition) return 'browser';
+    return 'volume';
+  }
+  function checksAnswers() { return V.mode !== 'volume'; }
+
+  function stopSpeech() {
+    if (V.rec) { try { V.rec.stop(); } catch (e) {} try { V.rec.abort(); } catch (e) {} V.rec = null; }
+    if (window.EhSpeech && typeof window.EhSpeech.stop === 'function') { try { window.EhSpeech.stop(); } catch (e) {} }
+  }
 
   function stop() {
     V.on = false;
     if (V.raf) { cancelAnimationFrame(V.raf); V.raf = 0; }
     if (V.timer) { clearInterval(V.timer); V.timer = null; }
+    if (V.wait) { clearInterval(V.wait); V.wait = 0; }
+    stopSpeech();
     if (V.stream) { try { V.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} V.stream = null; }
     if (V.ctx) { try { V.ctx.close(); } catch (e) {} V.ctx = null; }
     V.an = null; V.buf = null;
@@ -26,9 +48,15 @@
   /* الفرق بالديسيبل عن سكوت البداية — مش مستوى مطلق، عشان يشتغل على أي موبايل */
   function dbOf(r) { return 20 * Math.log10(Math.max(r, 1e-6) / Math.max(V.base, 1e-6)); }
 
-  /* ١ مسموع / ٢ عالي / ٣ عالي جدًا / ٤ أقصى حاجة */
+  /* ٠ مسموع / ١ عالي شوية / ٢ عالي / ٣ عالي جدًا / ٤ أقصى حاجة */
   function ptsOf(d) { return d >= 24 ? 4 : d >= 18 ? 3 : d >= 12 ? 2 : d >= 6 ? 1 : 0; }
 
+  /* التطبيق بيبعت rms من ٠ لـ١ — عتبات ثابتة */
+  function ptsFromRms(r) { return r >= 0.30 ? 4 : r >= 0.18 ? 3 : r >= 0.10 ? 2 : r >= 0.04 ? 1 : 0; }
+
+  function loudPts() { return V.mode === 'native' ? ptsFromRms(V.peak) : ptsOf(V.peak); }
+
+  /* ---------- رسايل المايك ---------- */
   function micFail(err) {
     stop();
     var name = (err && (err.name || err.code)) || '';
@@ -54,23 +82,57 @@
     );
   }
 
+  /* خطأ من السمّاع نفسه (التطبيق أو المتصفح) */
+  function speechFail(code, msg) {
+    stop();
+    var title = 'السمّاع وقف';
+    var body = msg || 'حصلت مشكلة في سماع الكلام.';
+    if (code === 'denied') { title = 'محتاجين إذن المايك'; body = msg || 'السمّاع محتاج إذن المايك عشان يسمع إجابتك.'; }
+    else if (code === 'busy') { title = 'المايك مشغول'; body = msg || 'في تطبيق تاني شغّال على المايك. اقفله وجرب تاني.'; }
+    else if (code === 'unsupported') { title = 'السمّاع مش متاح'; body = msg || 'الجهاز ده مش بيعرف يسمع الكلام.'; }
+    screen(
+      topbar(backBtn(), pill('علي صوتك')) +
+      '<h1>' + esc(title) + '</h1>' +
+      '<p class="lede">' + esc(body) + '</p>' +
+      '<div class="btnrow" style="margin-top:12px">' +
+      '<button class="btn primary" data-act="v-retry">جرّب تاني</button>' +
+      '<button class="btn ghost" data-act="home">الرئيسية</button></div>'
+    );
+  }
+
+  /* ---------- الشاشات ---------- */
   function open() {
     stop();
+    V.mode = speechMode();
+    var note = checksAnswers()
+      ? 'الإجابة لازم تبقى صح عشان تاخد نقط. بين الصح، أعلى صوت = نقط أكتر (من ١ لـ ٤).'
+      : 'المتصفح ده مش بيعرف يسمع الكلام، فهنحسب الصوت بس ومش هنتأكد من الإجابة. نزّل تطبيق أندرويد عشان الإجابة تتحقق.';
     screen(
       topbar(backBtn(), pill('مود جديد')) +
       '<h1>علي صوتك</h1>' +
-      '<p class="lede">مفيش كتابة. بتتكلم والإجابة بتتسمع. أعلى صوت = نقط أكتر (من ١ لـ ٤ لكل سؤال).</p>' +
+      '<p class="lede">مفيش كتابة. بتتكلم والإجابة بتتسمع.</p>' +
+      '<p class="lede" style="font-size:14px">' + esc(note) + '</p>' +
       '<div class="btnrow" style="margin-top:10px">' +
       '<button class="btn primary" data-act="v-go" data-team="0">سينجل — لوحدي</button></div>' +
       '<div class="btnrow" style="margin-top:10px">' +
       '<button class="btn ghost" data-act="v-go" data-team="1">شلة — كلكم مع بعض</button></div>' +
-      '<p class="foot" style="margin-top:14px">كل سؤال ليه ' + num(QSEC) + ' ثواني. لو مسمعناش صوت، السؤال بيتلغي.</p>'
+      '<p class="foot" style="margin-top:14px">كل سؤال ليه ' + num(QSEC) + ' ثواني. لو مسمعناش كلام، السؤال بيتلغي.</p>'
     );
   }
 
   /* الإذن بيتطلب من اللمسة نفسها، والتايمر مش بيبدأ غير بعد ما الإذن يخلص */
   function begin(team) {
     V.team = !!team;
+    V.mode = speechMode();
+
+    /* التطبيق بيملك المايك بنفسه — مش بنفتح getUserMedia خالص */
+    if (V.mode === 'native') {
+      V.deck = deckFor(S.cat, QN);
+      V.i = 0; V.pts = 0;
+      if (!V.deck.length) { stop(); toast('مفيش أسئلة في القسم ده'); return renderHome(); }
+      return renderQ();
+    }
+
     screen(
       topbar(backBtn(), pill('علي صوتك')) +
       '<h1>بنفتح المايك…</h1>' +
@@ -126,11 +188,13 @@
   function renderQ() {
     if (V.i >= V.deck.length) return renderEnd();
     var it = V.deck[V.i];
-    V.peak = 0;
+    V.peak = 0; V.interim = ''; V.finalText = null; V.done = false; V.it = it; V.err = '';
+    var listen = checksAnswers() ? 'بنسمعك…' : 'اتكلم بصوت عالي';
     screen(
       topbar(backBtn(), pill('سؤال ' + num(V.i + 1) + ' من ' + num(V.deck.length))) +
       qCard(it, { label: 'علي صوتك' }) +
-      '<p class="lede" id="vmsg">' + (V.team ? 'كلكم مع بعض، صوتوا بأعلى حاجة عندكم' : 'اتكلم بصوت عالي') + '</p>' +
+      '<p class="lede" id="vmsg">' + esc(V.team ? 'كلكم مع بعض، صوتوا بأعلى حاجة عندكم' : listen) + '</p>' +
+      '<p class="lede" id="vheard" style="min-height:20px;font-size:14px;color:var(--dim)"></p>' +
       '<div class="vmeter"><i id="vbar"></i></div>' +
       '<div class="vtime"><i id="vtime"></i></div>' +
       '<div class="vpts" id="vpts">٠ نقط</div>'
@@ -138,18 +202,71 @@
     round(it);
   }
 
+  /* ---------- السمّاع ---------- */
+  function startSpeech() {
+    if (V.mode === 'native') {
+      try { window.EhSpeech.start(); } catch (e) { V.mode = 'volume'; }
+      return;
+    }
+    if (V.mode !== 'browser') return;
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { V.mode = 'volume'; return; }
+    try {
+      var rec = new SR();
+      rec.lang = 'ar-EG';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      rec.onresult = function (ev) {
+        var fin = '', mid = '';
+        for (var k = ev.resultIndex; k < ev.results.length; k++) {
+          var r = ev.results[k];
+          if (!r) continue;
+          if (r.isFinal) fin += (r[0] && r[0].transcript ? r[0].transcript : '') + ' ';
+          else mid += (r[0] && r[0].transcript ? r[0].transcript : '') + ' ';
+        }
+        if (mid.trim()) { V.interim = mid.trim(); showHeard(V.interim, false); }
+        if (fin.trim()) {
+          V.finalText = ((V.finalText || '') + ' ' + fin.trim()).trim();
+          showHeard(V.finalText, false);
+          if (!V.done) finishRound();
+        }
+      };
+      rec.onerror = function (ev) {
+        var code = (ev && ev.error) || '';
+        if (code === 'not-allowed' || code === 'service-not-allowed') return speechFail('denied', '');
+        if (code === 'audio-capture') return speechFail('busy', '');
+        if (code === 'no-speech') return; /* مسمعناش حاجة — السؤال بيتلغي عادي */
+        if (code === 'network') return speechFail('unsupported', 'السمّاع محتاج نت عشان يشتغل.');
+      };
+      rec.start();
+      V.rec = rec;
+    } catch (e) {
+      V.mode = 'volume';
+    }
+  }
+
+  function showHeard(txt, ok) {
+    var el = document.getElementById('vheard');
+    if (!el || !txt) return;
+    el.textContent = 'سمعنا: «' + txt + '»' + (ok === true ? ' ✓' : ok === false ? ' ✗' : '');
+  }
+
+  /* ---------- الجولة ---------- */
   function round(it) {
-    var left = QSEC * 1000, t0 = performance.now(), lastPts = 0;
+    var t0 = performance.now(), lastPts = 0;
     V.on = true;
+    startSpeech();
     if (V.timer) clearInterval(V.timer);
     V.timer = setInterval(function () {
-      if (!V.on) return;
-      var r = rmsNow();
-      var d = dbOf(r);
-      if (d > V.peak) V.peak = d;
+      if (!V.on || V.done) return;
+      if (V.mode !== 'native') {
+        var d = dbOf(rmsNow());
+        if (d > V.peak) V.peak = d;
+      }
+      var p = loudPts();
       var bar = document.getElementById('vbar');
-      if (bar) bar.style.width = Math.max(0, Math.min(100, d / 30 * 100)).toFixed(1) + '%';
-      var p = ptsOf(V.peak);
+      if (bar) bar.style.width = Math.max(0, Math.min(100, (V.mode === 'native' ? V.peak * 100 : V.peak / 30 * 100))).toFixed(1) + '%';
       if (p !== lastPts) {
         lastPts = p;
         var vp = document.getElementById('vpts');
@@ -157,24 +274,76 @@
         if (p >= 1) buzz(12);
       }
       var el = performance.now() - t0;
-      var leftp = Math.max(0, 100 - el / (QSEC * 1000) * 100);
       var tb = document.getElementById('vtime');
-      if (tb) tb.style.width = leftp.toFixed(1) + '%';
-      if (p >= 4 || el >= QSEC * 1000) {
-        clearInterval(V.timer); V.timer = null;
-        V.pts += p;
-        if (p > 0) sfx('correct'); else sfx('wrong');
-        showResult(it, p);
+      if (tb) tb.style.width = Math.max(0, 100 - el / (QSEC * 1000) * 100).toFixed(1) + '%';
+      if (el >= QSEC * 1000) finishRound();
+    }, 100);
+  }
+
+  /* الوقت خلص أو وصلت نتيجة نهائية — نقفل السمّاع ونستنى النتيجة النهائية شوية */
+  function finishRound() {
+    if (V.done) return;
+    V.done = true;
+    if (V.timer) { clearInterval(V.timer); V.timer = null; }
+    if (!checksAnswers()) return scoreCard();
+    if (V.finalText !== null) return scoreCard();
+    stopSpeech();
+    var waited = 0;
+    V.wait = setInterval(function () {
+      waited += 100;
+      if (V.finalText !== null || waited >= FINAL_WAIT) {
+        clearInterval(V.wait); V.wait = 0;
+        scoreCard();
       }
     }, 100);
   }
 
-  function showResult(it, p) {
-    var line = p === 0 ? 'مسمعناش صوت — السؤال اتلغى' :
-      p === 1 ? 'مسموع — نقطة' : p === 2 ? 'عالي — نقطتين' : p === 3 ? 'عالي جدًا — ٣ نقط' : 'أعلى حاجة — ٤ نقط';
+  function scoreCard() {
+    var it = V.it;
+    if (!it) return;
+    var loud = loudPts();
+    var heard = (V.finalText || V.interim || '').trim();
+    var ok, p;
+    if (!checksAnswers()) {
+      ok = loud > 0; p = loud;            /* الصوت بس — زي الأول */
+    } else {
+      ok = heard ? ARMATCH.matches(heard, it.answer) : false;
+      p = ok ? Math.max(1, loud) : 0;     /* الإجابة لازم تبقى صح، وبعدين الصوت بيرتّب النقط */
+    }
+    V.pts += p;
+    sfx(p > 0 ? 'correct' : 'wrong');
+    showResult(it, { ok: ok, p: p, loud: loud, heard: heard, checked: checksAnswers() });
+  }
+
+  function showResult(it, r) {
+    var head, cls;
+    if (!r.checked) {
+      head = r.p === 0 ? 'مسمعناش صوت — السؤال اتلغى'
+        : r.p === 1 ? 'مسموع — نقطة'
+        : r.p === 2 ? 'عالي — نقطتين'
+        : r.p === 3 ? 'عالي جدًا — ٣ نقط' : 'أعلى حاجة — ٤ نقط';
+      cls = r.p ? 'good' : 'bad';
+    } else if (r.ok) {
+      head = 'صح — ' + num(r.p) + (r.p === 1 ? ' نقطة' : ' نقط');
+      cls = 'good';
+    } else if (!r.heard) {
+      head = 'مسمعناش إجابة — صفر';
+      cls = 'bad';
+    } else {
+      head = 'الإجابة مش صح — صفر';
+      cls = 'bad';
+    }
+    var heardLine = '';
+    if (r.checked) {
+      heardLine = '<p class="lede" style="font-size:14px">' +
+        (r.heard ? 'سمعنا: «' + esc(r.heard) + '» ' + (r.ok ? '✓' : '✗') : 'مسمعناش كلام واضح.') + '</p>';
+    } else {
+      heardLine = '<p class="lede" style="font-size:13px">المتصفح ده مش بيعرف يسمع الكلام — النقط على الصوت بس.</p>';
+    }
     screen(
       topbar(backBtn(), pill('سؤال ' + num(V.i + 1))) +
-      '<h1 class="vres ' + (p ? 'good' : 'bad') + '">' + esc(line) + '</h1>' +
+      '<h1 class="vres ' + cls + '">' + esc(head) + '</h1>' +
+      heardLine +
       '<div class="ansbox big"><span class="lbl">الإجابة</span><span class="val">' + esc(it.answer) + '</span>' +
       (it.src ? '<span class="src">' + esc(it.src) + '</span>' : '') + '</div>' +
       '<div class="scorebar"><span class="lbl">مجموعك</span>' +
@@ -215,5 +384,33 @@
     return false;
   }
 
-  window.VOICE = { start: open, stop: stop, handle: onAction, mic: function () { return !!V.stream; } };
+  /* ---------- كوبري الكلام: التطبيق بينده على الدوال دي ---------- */
+  window.EhSpeechResult = function (r) {
+    if (!r) return;
+    if (typeof r.rms === 'number' && r.rms > V.peak) V.peak = r.rms;
+    if (r.text) {
+      if (r.final) V.finalText = String(r.text).trim();
+      else { V.interim = String(r.text).trim(); showHeard(V.interim, null); }
+    }
+    if (r.final) {
+      showHeard(V.finalText || '', null);
+      if (V.on && !V.done) finishRound();
+    }
+  };
+
+  window.EhSpeechError = function (e) {
+    var code = (e && e.code) || 'unsupported';
+    var msg = (e && e.message) || '';
+    if (code === 'no-speech') return;      /* مسمعناش — السؤال بيتلغي عادي */
+    speechFail(code, msg);
+  };
+
+  window.VOICE = {
+    start: open,
+    stop: stop,
+    handle: onAction,
+    mic: function () { return !!V.stream; },
+    mode: function () { return V.mode; },
+    _test: { score: scoreCard, state: V, setMode: function (m) { V.mode = m; } }
+  };
 })();
