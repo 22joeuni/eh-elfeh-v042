@@ -57,8 +57,9 @@
   /* ---------- الصوت: كله نسبي للي المايك بيطلعه فعلاً ---------- */
   function observe(r) {
     if (!(r >= 0)) return;
-    if (V.round.floor === null || r < V.round.floor) V.round.floor = r;
     if (V.round.peak === null || r > V.round.peak) V.round.peak = r;
+    if (V.mode === 'native') return;            /* التطبيق: مفيش أرضية، المستوى مُطبَّع */
+    if (V.round.floor === null || r < V.round.floor) V.round.floor = r;
   }
 
   function meterRef() { return Math.max(V.sess.hi || 0, V.round.peak || 0, 0.01); }
@@ -77,16 +78,31 @@
     return 20 * Math.log10(Math.max(V.round.peak, 1e-6) / floorRef());
   }
 
-  /* السلم: هادي = ١، كلام عادي في النص = ٢–٣، الصوت العالي الحقيقي = ٤.
-     المدى واسع (٣ / ٥ / ١٤ / ٢٦ ديسيبل فوق السكوت) عشان الكلام العادي ما يقفزش على ٤ */
-  function bandForRound() {
-    if (V.round.peak === null) return 0;
-    var db = peakDb();
-    if (db < 3) return 0;        /* تقريبًا نفس مستوى السكوت */
+  /* مسار التطبيق: التطبيق بيبعت مستوى مُطبَّع من ٠ لـ١ (هو اللي بيعمل التحويل)،
+     فالصفحة بتستخدمه زي ما هو ومابتحوّلوش لديسيبل ومابتحسبش أرضية. */
+  function bandFromLevel(v) {
+    if (!(v > 0.05)) return 0;   /* أقل من ٥٪ = مفيش كلام */
+    if (v < 0.20) return 1;
+    if (v < 0.45) return 2;
+    if (v < 0.75) return 3;
+    return 4;
+  }
+
+  /* مسار المتصفح: إحنا اللي بنحوّل، وبنقيس الديسيبل فوق أرضية سكوت الأوضة.
+     المدى واسع (٣ / ٥ / ١٤ / ٢٦ ديسيبل) عشان الكلام العادي ما يقفزش على ٤ */
+  function bandFromDb(db) {
+    if (db < 3) return 0;
     if (db <= 5) return 1;
     if (db <= 14) return 2;
     if (db <= 26) return 3;
     return 4;
+  }
+
+  /* السلم بيتحدد حسب مصدر المستوى: التطبيق بيسلّم مُطبَّع، والمتصفح بيسلّم rms خام */
+  function bandForRound() {
+    if (V.round.peak === null) return 0;
+    if (V.mode === 'native') return bandFromLevel(V.round.peak);
+    return bandFromDb(peakDb());
   }
 
   function foldSession() {
@@ -353,7 +369,9 @@
         V.lastRms = sampleRms();             /* الأنالايزر بيقيس باستمرار */
         observe(V.lastRms);
       }
-      V.meter = V.hasRms ? Math.min(1, V.lastRms / (meterRef() * 1.25)) : 0;
+      V.meter = !V.hasRms ? 0
+        : (V.mode === 'native' ? Math.min(1, Math.max(0, V.lastRms))
+                               : Math.min(1, V.lastRms / (meterRef() * 1.25)));
 
       var bar = document.getElementById('vbar');
       if (bar) bar.style.width = (V.meter * 100).toFixed(1) + '%';
@@ -516,6 +534,8 @@
       setQSEC: function (n) { QSEC = n; },
       setHasRms: function (b) { V.hasRms = !!b; V.per = b ? 4 : 2; },
       band: bandForRound,
+      bandLevel: bandFromLevel,
+      bandDb: bandFromDb,
       score: scoreCard
     }
   };
