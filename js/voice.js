@@ -180,6 +180,11 @@
       V.hasRms = true;
       return startDeck();
     }
+    /* وضع التجربة: مصدر rms متحكم فيه، بنتخطى المايك والكالوبريشن */
+    if (V.testRms) {
+      V.hasRms = true;
+      return startDeck();
+    }
 
     screen(
       topbar(backBtn(), pill('علي صوتك')) +
