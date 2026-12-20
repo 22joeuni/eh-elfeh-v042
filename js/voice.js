@@ -189,7 +189,7 @@
       '<div class="btnrow" style="margin-top:10px">' +
       '<button class="btn ghost" data-act="v-go" data-team="1">شلة — كلكم مع بعض</button></div>' +
       '<p class="foot" style="margin-top:14px">كل سؤال ليه ' + num(QSEC) + ' ثواني. لو مسمعناش كلام، السؤال بيتلغي.</p>' +
-      '<p class="foot" style="opacity:.6;font-size:11px">v0.4 · build 12</p>'
+      '<p class="foot" style="opacity:.6;font-size:11px">v0.4 · build 13</p>'
     );
   }
 
@@ -337,7 +337,7 @@
     if (!V.log.length) return '';
     return '<div id="vlog" style="max-height:26vh;overflow:auto;background:#14201F;color:#EFE0BE;' +
       'font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;direction:ltr;text-align:left;padding:8px 10px;' +
-      'border-radius:8px;white-space:pre-wrap;margin-top:12px;opacity:.94">' + esc(V.log.join('\n')) + '</div>';
+      'border-radius:8px;white-space:pre-wrap;margin:12px 0 70px;opacity:.94">' + esc(V.log.join('\n')) + '</div>';
   }
 
   function setSpk(txt) {
