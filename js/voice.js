@@ -12,6 +12,8 @@
     deck: [], i: 0, pts: 0, team: false, timer: null, raf: 0, on: false,
     mode: 'volume',       /* native | browser | volume */
     rec: null,
+    spk: { alive: false, want: false, starting: false, restarts: 0, lastErr: '', text: '', primed: false },
+    roundStart: 0,
     text: '', interim: '', finalText: null, done: false, wait: 0, it: null,
     /* الصوت */
     hasRms: false,        /* عندنا مقياس صوت فعلاً؟ */
@@ -29,10 +31,6 @@
   }
   function checksAnswers() { return V.mode !== 'volume'; }
 
-  function stopSpeech() {
-    if (V.rec) { try { V.rec.stop(); } catch (e) {} try { V.rec.abort(); } catch (e) {} V.rec = null; }
-    if (window.EhSpeech && typeof window.EhSpeech.stop === 'function') { try { window.EhSpeech.stop(); } catch (e) {} }
-  }
 
   function stop() {
     V.on = false;
@@ -200,6 +198,11 @@
     V.mode = speechMode();
     V.micErr = '';
     V.sess = { lo: null, hi: null, n: 0 };
+    V.spk.restarts = 0; V.spk.lastErr = ''; V.spk.primed = true;
+
+    /* بنشغّل السمّاع هنا جوّه ضغطة الزرار نفسها — كروم بيطلب إنه يبدأ من جيستشر،
+       مش بعد سلسلة وعود (جيت يوميديا + ثانيتين كاليبريشن) */
+    if (V.mode === 'browser') startSpeech();
 
     /* التطبيق بيملك المايك بنفسه — مش بنفتح getUserMedia خالص */
     if (V.mode === 'native') {
@@ -242,12 +245,14 @@
       V.buf = new Float32Array(V.an.fftSize);
       src.connect(V.an);
       V.hasRms = true;
+      /* أول محاولة ممكن تكون اترفضت قبل إذن المايك — بنعيد بعد ما الإذن اتاخد */
+      if (V.mode === 'browser') startSpeech();
       calibrate();
     }).catch(function (e) {
       V.hasRms = false;
       V.micErr = micErrText(e);
       /* في المتصفح بنقدر نكمل بالكلام بس، وفي وضع الصوت مفيش حاجة نكمل بيها */
-      if (V.mode === 'browser') return startDeck();
+      if (V.mode === 'browser') { startSpeech(); return startDeck(); }
       micFail(e);
     });
   }
@@ -282,6 +287,7 @@
     V.interim = ''; V.finalText = null; V.done = false; V.it = it;
     V.round = { floor: null, peak: null };
     V.lastRms = 0; V.meter = 0;
+    V.roundStart = performance.now();
     var meterHtml = V.hasRms
       ? '<div class="vmeter"><i id="vbar"></i></div>'
       : '<div class="vmeter off" aria-disabled="true"><i id="vbar" style="width:0%"></i></div>' +
@@ -292,6 +298,7 @@
       qCard(it, { label: 'علي صوتك' }) +
       '<p class="lede" id="vmsg">' + esc(V.team ? 'كلكم مع بعض، صوتوا بأعلى حاجة عندكم' : listen) + '</p>' +
       (checksAnswers() ? '<div class="vheard" id="vheard"><span class="lbl">بتقول</span><span class="txt" id="vheard-txt"></span></div>' : '') +
+      (V.mode === 'browser' ? '<p class="lede" id="vspk" style="font-size:11.5px;opacity:.72;margin-top:2px">' + esc(V.spk.text || '') + '</p>' : '') +
       meterHtml +
       '<div class="vtime"><i id="vtime"></i></div>' +
       '<div class="vpts" id="vpts">' + (V.hasRms ? '٠ من ٤' : 'الإجابة بس') + '</div>'
@@ -300,45 +307,101 @@
   }
 
   /* ---------- السمّاع (بيشتغل جنب المقياس في نفس الوقت) ---------- */
+  function srCtor() { return window.SpeechRecognition || window.webkitSpeechRecognition; }
+
+  function setSpk(txt) {
+    V.spk.text = txt || '';
+    var el = document.getElementById('vspk');
+    if (!el) return;
+    el.textContent = V.spk.text;
+    el.style.display = V.spk.text ? '' : 'none';
+  }
+
+  function newRec() {
+    var SR = srCtor();
+    var rec = new SR();
+    rec.lang = 'ar-EG';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    /* بنطلب خدمة جوجل مش الموديل اللي على الجهاز: عربي (مصر) مالوش باك على الجهاز،
+       ولما الموديل مش موجود السمّاع بيفضل ساكت من غير أي خطأ */
+    try { rec.processLocally = false; } catch (e) {}
+
+    rec.onstart = function () {
+      V.spk.alive = true; V.spk.starting = false; V.spk.restarts = 0; V.spk.lastErr = '';
+      setSpk('السمّاع شغّال');
+    };
+    rec.onresult = function (ev) {
+      /* كلام اتقال قبل ما السؤال يبدأ مايتحسبش على السؤال ده */
+      if (ev && ev.timeStamp && V.roundStart && ev.timeStamp < V.roundStart) return;
+      var fin = '', mid = '';
+      for (var k = ev.resultIndex; k < ev.results.length; k++) {
+        var r = ev.results[k];
+        if (!r) continue;
+        var txt = (r[0] && r[0].transcript) ? r[0].transcript : '';
+        if (r.isFinal) fin += txt + ' ';
+        else mid += txt + ' ';
+      }
+      if (mid.trim()) { V.interim = mid.trim(); showHeard(V.interim); }
+      if (fin.trim()) {
+        V.finalText = ((V.finalText || '') + ' ' + fin.trim()).trim();
+        showHeard(V.finalText);
+        if (V.on && !V.done) finishRound();
+      }
+    };
+    rec.onerror = function (ev) {
+      var code = (ev && ev.error) || '';
+      V.spk.lastErr = code;
+      V.spk.alive = false;
+      if (code === 'no-speech' || code === 'aborted') { setSpk('مسمعناش كلام لسه (' + code + ')'); return; }
+      if (code === 'not-allowed' || code === 'service-not-allowed') return speechFail('denied', 'السمّاع محتاج إذن المايك (' + code + ').');
+      if (code === 'audio-capture') return speechFail('busy', 'السمّاع مش لاقي المايك (audio-capture).');
+      if (code === 'network') return speechFail('unsupported', 'السمّاع محتاج نت عشان يشتغل (network).');
+      if (code === 'language-not-supported') return speechFail('unsupported', 'السمّاع مش بيدعم عربي (مصر) على الجهاز ده (language-not-supported).');
+      return speechFail('unsupported', 'السمّاع وقف: ' + code);
+    };
+    /* كروم بينهي السمّاع لوحده (وبيتجاهل continuous على أندرويد) — بنعيد تشغيله طول الجولة */
+    rec.onend = function () {
+      V.spk.alive = false; V.spk.starting = false;
+      if (!V.spk.want) return;
+      if (V.spk.restarts >= 400) { setSpk('السمّاع وقف (' + (V.spk.lastErr || 'ended') + ')'); return; }
+      V.spk.restarts++;
+      setSpk('بشغّل السمّاع تاني…');
+      setTimeout(function () { if (V.spk.want) startSpeech(); }, 220);
+    };
+    return rec;
+  }
+
   function startSpeech() {
     if (V.mode === 'native') {
       try { window.EhSpeech.start(); } catch (e) {}
       return;
     }
     if (V.mode !== 'browser') return;
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return;
+    if (!srCtor()) { setSpk('المتصفح مش بيدعم سماع الكلام'); return; }
+    V.spk.want = true;
+    if (V.spk.alive || V.spk.starting) return;
+    V.spk.starting = true;
     try {
-      var rec = new SR();
-      rec.lang = 'ar-EG';
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      rec.onresult = function (ev) {
-        var fin = '', mid = '';
-        for (var k = ev.resultIndex; k < ev.results.length; k++) {
-          var r = ev.results[k];
-          if (!r) continue;
-          if (r.isFinal) fin += (r[0] && r[0].transcript ? r[0].transcript : '') + ' ';
-          else mid += (r[0] && r[0].transcript ? r[0].transcript : '') + ' ';
-        }
-        if (mid.trim()) { V.interim = mid.trim(); showHeard(V.interim); }
-        if (fin.trim()) {
-          V.finalText = ((V.finalText || '') + ' ' + fin.trim()).trim();
-          showHeard(V.finalText);
-          if (!V.done) finishRound();
-        }
-      };
-      rec.onerror = function (ev) {
-        var code = (ev && ev.error) || '';
-        if (code === 'not-allowed' || code === 'service-not-allowed') return speechFail('denied', '');
-        if (code === 'audio-capture') return speechFail('busy', '');
-        if (code === 'no-speech') return;
-        if (code === 'network') return speechFail('unsupported', 'السمّاع محتاج نت عشان يشتغل.');
-      };
-      rec.start();
-      V.rec = rec;
-    } catch (e) { /* السمّاع مش راضي يشتغل — بنكمل بالصوت لو موجود */ }
+      if (!V.rec) V.rec = newRec();
+      V.rec.start();
+    } catch (e) {
+      V.spk.starting = false;
+      var name = (e && (e.name || e.code)) || 'error';
+      if (name === 'InvalidStateError') { V.spk.alive = true; return; }
+      V.spk.lastErr = name;
+      setSpk('السمّاع مش راضي يبدأ: ' + name);
+      /* بنعرض السبب على الشاشة بدل ما نفضل ساكتين */
+      if (V.on) speechFail('denied', 'السمّاع مش راضي يبدأ (' + name + (e && e.message ? ': ' + e.message : '') + ').');
+    }
+  }
+
+  function stopSpeech() {
+    V.spk.want = false;
+    if (V.rec) { try { V.rec.stop(); } catch (e) {} try { V.rec.abort(); } catch (e) {} V.rec = null; }
+    V.spk.alive = false; V.spk.starting = false;
+    if (window.EhSpeech && typeof window.EhSpeech.stop === 'function') { try { window.EhSpeech.stop(); } catch (e) {} }
   }
 
   /* الكلام الحي: بنكتب بس لما ييجي نص فعلاً — الفريمات اللي بتبعت rms من غير كلام مابتلمسش السطر */
@@ -404,7 +467,7 @@
     if (bar) bar.style.width = '0%';
     if (!checksAnswers()) return scoreCard();
     if (V.finalText !== null) return scoreCard();
-    stopSpeech();
+    /* بنسيب السمّاع شغّال: النتيجة النهائية بتوصل بعد آخر الوقت بشوية، ولو قفلناه بنضيّع الإجابة */
     var waited = 0;
     V.wait = setInterval(function () {
       waited += 100;
