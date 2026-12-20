@@ -173,7 +173,7 @@
     }
     var note;
     if (V.mode === 'browser') {
-      note = 'الإجابة بتتسمع من كلامك، وعلو الصوت بيتقاس من المايك. لازم الإجابة تبقى صح، وبين الصح أعلى صوت = نقط أكتر (من ١ لـ ٤).';
+      note = 'الإجابة بتتسمع من كلامك في المتصفح. الإجابة الصح = نقطتين، ومفيش قياس علو صوت هنا (ده في التطبيق).';
     } else if (V.mode === 'volume') {
       note = 'المتصفح ده مش بيعرف يسمع الكلام، فهنحسب الصوت بس ومش هنتأكد من الإجابة. نزّل تطبيق أندرويد عشان الإجابة تتحقق.';
     } else {
@@ -189,7 +189,7 @@
       '<div class="btnrow" style="margin-top:10px">' +
       '<button class="btn ghost" data-act="v-go" data-team="1">شلة — كلكم مع بعض</button></div>' +
       '<p class="foot" style="margin-top:14px">كل سؤال ليه ' + num(QSEC) + ' ثواني. لو مسمعناش كلام، السؤال بيتلغي.</p>' +
-      '<p class="foot" style="opacity:.6;font-size:11px">v0.4 · build 13</p>'
+      '<p class="foot" style="opacity:.6;font-size:11px">v0.4 · build 14</p>'
     );
   }
 
@@ -222,6 +222,15 @@
     /* وضع التجربة: مصدر rms متحكم فيه، بنتخطى المايك والكالوبريشن */
     if (V.testRms) {
       V.hasRms = true;
+      return startDeck();
+    }
+
+    /* المتصفح: السمّاع لوحده بيملك المايك. مفيش getUserMedia خالص —
+       على أندرويد الاتنين مع بعض بيخنقوا السمّاع (audiostart وبعدها سكوت وaborted) */
+    if (V.mode === 'browser') {
+      V.hasRms = false;
+      V.micErr = '';
+      addLog('browser path: no getUserMedia, recogniser owns the mic');
       return startDeck();
     }
 
@@ -298,10 +307,13 @@
     V.round = { floor: null, peak: null };
     V.lastRms = 0; V.meter = 0;
     V.roundStart = performance.now();
-    var meterHtml = V.hasRms
-      ? '<div class="vmeter"><i id="vbar"></i></div>'
-      : '<div class="vmeter off" aria-disabled="true"><i id="vbar" style="width:0%"></i></div>' +
-        '<p class="lede" style="font-size:12.5px;margin-top:-4px">مقياس الصوت مش شغال (' + esc(V.micErr || 'المايك مقفول') + ') — بنحسب الإجابة بس.</p>';
+    var meterHtml = V.mode === 'browser'
+      ? '<div class="vmeter"><i id="vsnd" style="width:0%"></i></div>' +
+        '<p class="lede" style="font-size:12.5px;margin-top:-4px">الشريط بيتحرك لما السمّاع يسمع صوتك. الإجابة الصح = نقطتين.</p>'
+      : (V.hasRms
+        ? '<div class="vmeter"><i id="vbar"></i></div>'
+        : '<div class="vmeter off" aria-disabled="true"><i id="vbar" style="width:0%"></i></div>' +
+          '<p class="lede" style="font-size:12.5px;margin-top:-4px">مقياس الصوت مش شغال (' + esc(V.micErr || 'المايك مقفول') + ') — بنحسب الإجابة بس.</p>');
     var listen = checksAnswers() ? 'بنسمعك…' : 'اتكلم بصوت عالي';
     screen(
       topbar(backBtn(), pill('سؤال ' + num(V.i + 1) + ' من ' + num(V.deck.length))) +
@@ -311,7 +323,7 @@
       (V.mode === 'browser' ? '<p class="lede" id="vspk" style="font-size:11.5px;opacity:.72;margin-top:2px">' + esc(V.spk.text || '') + '</p>' : '') +
       meterHtml +
       '<div class="vtime"><i id="vtime"></i></div>' +
-      '<div class="vpts" id="vpts">' + (V.hasRms ? '٠ من ٤' : 'الإجابة بس') + '</div>' +
+      '<div class="vpts" id="vpts">' + (V.hasRms ? '٠ من ٤' : (V.mode === 'browser' ? '٠ من ٢' : 'الإجابة بس')) + '</div>' +
       logHtml()
     );
     round(it);
@@ -361,10 +373,11 @@
     try { rec.processLocally = false; } catch (e) {}
     addLog('constructed  lang=' + (L || '(default)') + '  processLocally=' + (rec.processLocally === true));
 
+    var snd = function (w) { var el = document.getElementById('vsnd'); if (el) el.style.width = w; };
     rec.onaudiostart = function () { addLog('audiostart'); };
-    rec.onsoundstart = function () { addLog('soundstart'); };
-    rec.onspeechstart = function () { addLog('speechstart'); };
-    rec.onspeechend = function () { addLog('speechend'); };
+    rec.onsoundstart = function () { addLog('soundstart'); snd('35%'); };
+    rec.onspeechstart = function () { addLog('speechstart'); snd('100%'); };
+    rec.onspeechend = function () { addLog('speechend'); snd('0%'); };
     rec.onnomatch = function () { addLog('nomatch'); };
 
     rec.onstart = function () {
@@ -400,6 +413,12 @@
       V.spk.lastErr = code;
       V.spk.alive = false;
       addLog('error ' + code);
+      try {
+        var tr = V.stream ? V.stream.getTracks() : [];
+        var live = 0;
+        for (var ti = 0; ti < tr.length; ti++) if (tr[ti].readyState === 'live') live++;
+        addLog('tracks live=' + live + ' total=' + tr.length + '  hasRms=' + V.hasRms);
+      } catch (e) { addLog('tracks ?'); }
       /* اللغة مش مدعومة أو الشبكة رفضت: بنجرّب اللغة اللي بعدها بدل ما نقف */
       if ((code === 'language-not-supported' || code === 'network') && V.langIdx < LANGS.length - 1) {
         V.langIdx++;
