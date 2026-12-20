@@ -232,7 +232,7 @@ function renderHome() {
     '</div>' +
     '<h2 class="homeh">الشلل — آخر ٧ أيام</h2>' +
     '<div id="weekly-board" class="board"><p class="lede">بيحمّل…</p></div>' +
-    '<p class="foot">أمثال وجمل وميمز. شغالة أوفلاين وبتتثبّت على الشاشة.<span class="ver">نسخة v0.4</span></p>',
+    '<p class="foot">أمثال وجمل وميمز. شغالة أوفلاين وبتتثبّت على الشاشة.<span class="ver">v0.4 · build 11</span></p>',
     true
   );
   if (window.ACC && ACC.weekly) { try { ACC.weekly(); } catch (e) {} }

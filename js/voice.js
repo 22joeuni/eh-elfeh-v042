@@ -181,7 +181,8 @@
       '<button class="btn primary" data-act="v-go" data-team="0">سينجل — لوحدي</button></div>' +
       '<div class="btnrow" style="margin-top:10px">' +
       '<button class="btn ghost" data-act="v-go" data-team="1">شلة — كلكم مع بعض</button></div>' +
-      '<p class="foot" style="margin-top:14px">كل سؤال ليه ' + num(QSEC) + ' ثواني. لو مسمعناش كلام، السؤال بيتلغي.</p>'
+      '<p class="foot" style="margin-top:14px">كل سؤال ليه ' + num(QSEC) + ' ثواني. لو مسمعناش كلام، السؤال بيتلغي.</p>' +
+      '<p class="foot" style="opacity:.6;font-size:11px">v0.4 · build 11</p>'
     );
   }
 
