@@ -189,7 +189,7 @@
       '<div class="btnrow" style="margin-top:10px">' +
       '<button class="btn ghost" data-act="v-go" data-team="1">شلة — كلكم مع بعض</button></div>' +
       '<p class="foot" style="margin-top:14px">كل سؤال ليه ' + num(QSEC) + ' ثواني. لو مسمعناش كلام، السؤال بيتلغي.</p>' +
-      '<p class="foot" style="opacity:.6;font-size:11px">v0.4 · build 14</p>'
+      '<p class="foot" style="opacity:.6;font-size:11px">v0.4 · build 15</p>'
     );
   }
 
@@ -307,9 +307,11 @@
     V.round = { floor: null, peak: null };
     V.lastRms = 0; V.meter = 0;
     V.roundStart = performance.now();
+    var vs = document.getElementById('vsnd');
+    if (vs && !vs.style.width) vs.style.width = '0%';
     var meterHtml = V.mode === 'browser'
       ? '<div class="vmeter"><i id="vsnd" style="width:0%"></i></div>' +
-        '<p class="lede" style="font-size:12.5px;margin-top:-4px">الشريط بيتحرك لما السمّاع يسمع صوتك. الإجابة الصح = نقطتين.</p>'
+        '<p class="lede" style="font-size:12.5px;margin-top:-4px">الشريط بيثبت على آخر قيمة والسمّاع شغّال (المتصفح مايسمحش بالمقياس والسمّاع مع بعض) — بيتحرك لما السمّاع يقول إنه سمع صوت. الإجابة الصح = نقطتين.</p>'
       : (V.hasRms
         ? '<div class="vmeter"><i id="vbar"></i></div>'
         : '<div class="vmeter off" aria-disabled="true"><i id="vbar" style="width:0%"></i></div>' +
@@ -377,7 +379,7 @@
     rec.onaudiostart = function () { addLog('audiostart'); };
     rec.onsoundstart = function () { addLog('soundstart'); snd('35%'); };
     rec.onspeechstart = function () { addLog('speechstart'); snd('100%'); };
-    rec.onspeechend = function () { addLog('speechend'); snd('0%'); };
+    rec.onspeechend = function () { addLog('speechend'); snd('20%'); };
     rec.onnomatch = function () { addLog('nomatch'); };
 
     rec.onstart = function () {
