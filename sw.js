@@ -1,4 +1,4 @@
-const CACHE = 'eh-elfeh-v0.4-c26';
+const CACHE = 'eh-elfeh-v0.4-c27';
 const ASSETS = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/content.js?v=2', 'js/remote.js', 'js/sound.js', 'js/account.js',
   'js/voice.js?v=11', 'js/ar-match.js?v=1', 'js/gate.js?v=1',
   'js/install.js', 'js/stats.js', 'manifest.webmanifest',
