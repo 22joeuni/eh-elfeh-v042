@@ -467,7 +467,9 @@
     if (bar) bar.style.width = '0%';
     if (!checksAnswers()) return scoreCard();
     if (V.finalText !== null) return scoreCard();
-    /* بنسيب السمّاع شغّال: النتيجة النهائية بتوصل بعد آخر الوقت بشوية، ولو قفلناه بنضيّع الإجابة */
+    /* في المتصفح بنسيب السمّاع شغّال: النتيجة النهائية بتوصل بعد آخر الوقت بشوية، ولو قفلناه بنضيّع الإجابة.
+       في التطبيق زي الأول — بنقفله عشان مايفضلش يسمع وإحنا على شاشة النتيجة */
+    if (V.mode !== 'browser') stopSpeech();
     var waited = 0;
     V.wait = setInterval(function () {
       waited += 100;
